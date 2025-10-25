@@ -20,7 +20,7 @@ log "INFO Dispatching test email to $API_URL"
 response="$(curl --fail --silent --show-error -X POST "$API_URL" \
   -H "Content-Type: application/json" \
   -d '{
-       "to": ["test@example.com"],
+       "to": ["recipient@example.com"],
        "subject": "Test Email",
        "body": "This is a test email",
        "html_body": "<h1>Test Email</h1><p>This is a test email</p>"

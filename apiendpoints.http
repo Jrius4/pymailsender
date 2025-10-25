@@ -1,0 +1,47 @@
+@baseUrl = http://localhost:8000
+
+### Root
+GET {{baseUrl}}/
+
+### Health Check
+GET {{baseUrl}}/health
+
+### Configuration (GET)
+GET {{baseUrl}}/config
+
+### Queue Email (POST)
+POST {{baseUrl}}/send-email
+Content-Type: application/json
+
+{
+  "to": ["recipient@example.com"],
+  "subject": "Queued Email Test",
+  "body": "This is a queued test email.",
+  "html_body": "<p>This is a queued test email.</p>",
+  "cc": ["cc@example.com"],
+  "bcc": ["bcc@example.com"]
+}
+
+### Send Email Immediately (POST)
+POST {{baseUrl}}/send-email-sync
+Content-Type: application/json
+
+{
+  "to": ["recipient@example.com","recipient22@example.com"],
+  "subject": "Sync Email Test",
+  "body": "This is a test email",
+    "html_body": "<b>Hello dear,</b><br/><p>This is a test mail</p><p>Best of Regards</p><p>Q/A Team</p><br/>"
+}
+
+### Placeholder PUT (No current PUT endpoint)
+PUT {{baseUrl}}/send-email
+Content-Type: application/json
+
+{
+  "note": "No PUT endpoints are defined; this request will return 405 Method Not Allowed."
+}
+
+### Placeholder DELETE (No current DELETE endpoint)
+DELETE {{baseUrl}}/send-email
+
+###

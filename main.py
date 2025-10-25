@@ -7,6 +7,10 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import os
 import logging
+from contextlib import contextmanager
+from datetime import datetime
+from sqlalchemy import Column, DateTime, Integer, String, Text, create_engine
+from sqlalchemy.orm import declarative_base, sessionmaker
 from dotenv import load_dotenv
 
 # Load environment variables from .env file
@@ -17,6 +21,49 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s - %(message)s"
 )
 logger = logging.getLogger("pymailsender")
+
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///emails.db")
+Base = declarative_base()
+
+
+class Database:
+    """Simple database helper around SQLAlchemy sessions."""
+
+    def __init__(self, url: str):
+        connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+        self.engine = create_engine(url, echo=False, future=True, connect_args=connect_args)
+        self._session_factory = sessionmaker(bind=self.engine, autoflush=False, autocommit=False, future=True)
+
+    def create_tables(self):
+        Base.metadata.create_all(bind=self.engine)
+
+    @contextmanager
+    def session(self):
+        session = self._session_factory()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+
+class DispatchedEmail(Base):
+    __tablename__ = "dispatched_emails"
+
+    id = Column(Integer, primary_key=True, index=True)
+    subject = Column(String(255), nullable=False)
+    recipients = Column(Text, nullable=False)
+    cc = Column(Text, nullable=True)
+    bcc = Column(Text, nullable=True)
+    body = Column(Text, nullable=True)
+    html_body = Column(Text, nullable=True)
+    status = Column(String(50), nullable=False)
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
 
 # Email configuration class
 class EmailConfig:
@@ -112,8 +159,9 @@ class EmailMessage:
 class EmailService:
     """Email service handler using OOP principles"""
     
-    def __init__(self, config: EmailConfig):
+    def __init__(self, config: EmailConfig, database: Database):
         self.config = config
+        self.database = database
         self._validate_config()
     
     def _validate_config(self):
@@ -149,6 +197,8 @@ class EmailService:
     def send_email(self, email_message: EmailMessage) -> bool:
         """Send email synchronously"""
         server = None
+        dispatch_status = "sent"
+        error_message: Optional[str] = None
         try:
             # Build message
             message = email_message.build_message(
@@ -168,12 +218,18 @@ class EmailService:
             return True
             
         except smtplib.SMTPAuthenticationError:
+            dispatch_status = "auth_failed"
+            error_message = "SMTP authentication failed. Check username and password."
             logger.error("SMTP authentication failed for user %s", self.config.username)
             return False
         except smtplib.SMTPException as e:
+            dispatch_status = "smtp_error"
+            error_message = str(e)
             logger.exception("SMTP error while sending email")
             return False
         except Exception as e:
+            dispatch_status = "error"
+            error_message = str(e)
             logger.exception("Unexpected error while sending email")
             return False
         finally:
@@ -182,10 +238,29 @@ class EmailService:
                     server.quit()
                 except Exception:
                     logger.debug("Error while closing SMTP server", exc_info=True)
+            self._persist_email(email_message, dispatch_status, error_message)
     
     async def send_email_async(self, email_message: EmailMessage) -> bool:
         """Send email asynchronously (wrapper for background tasks)"""
         return self.send_email(email_message)
+
+    def _persist_email(self, email_message: EmailMessage, status: str, error_message: Optional[str]):
+        """Persist email dispatch outcome to the database."""
+        try:
+            with self.database.session() as session:
+                record = DispatchedEmail(
+                    subject=email_message.subject,
+                    recipients=", ".join(email_message.recipients),
+                    cc=", ".join(email_message.cc),
+                    bcc=", ".join(email_message.bcc),
+                    body=email_message.body,
+                    html_body=email_message.html_body,
+                    status=status,
+                    error_message=error_message
+                )
+                session.add(record)
+        except Exception:
+            logger.exception("Failed to persist dispatched email record")
 
 # Pydantic models for API
 class EmailRequest(BaseModel):
@@ -219,7 +294,9 @@ class EmailDispatchApp:
         
         # Initialize configuration and services
         self.email_config = EmailConfig()
-        self.email_service = EmailService(self.email_config)
+        self.database = Database(DATABASE_URL)
+        self.database.create_tables()
+        self.email_service = EmailService(self.email_config, self.database)
         
         self._setup_routes()
         self._print_startup_info()
